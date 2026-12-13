@@ -1564,6 +1564,7 @@ function clockTime(ms) {
 function answerFoot(node, n, ended) {
   node.classList.add("final");
   const foot = el("div", "foot");
+  if (Number.isInteger(n) && n >= 0) foot.dataset.n = n;       // usage.js puts this message's cost under it
   const button = (name, title, act) => {
     const b = el("button", "act");
     b.type = "button";
@@ -1582,6 +1583,7 @@ function answerFoot(node, n, ended) {
     foot.append(time);
   }
   node.append(foot);
+  window.freehandUsage?.schedule();
 }
 
 function contextLine(what, note, cls = "") {
@@ -2933,7 +2935,8 @@ function sessionRow(s, meta) {
     closeMenus();
     popMenu(more, sessionMenu(s.id, s.title, s, more));
   });
-  row.title = s.title || "";                          // the whole name, where the row cuts it
+  // the whole name, where the row cuts it, is the card's first line (usage.js); a bare title where it is missing
+  if (window.freehandUsage) window.freehandUsage.attach(row, s); else row.title = s.title || "";
   row.addEventListener("keydown", (event) => {
     if (event.target !== row) return;
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
@@ -5619,11 +5622,27 @@ async function openSettings(tab = null, adding = null) {
           saved: "Next-question suggestions saved", apply: "Apply next-question suggestions to",
           detail: "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.",
           warning: "This may increase your costs. Each suggestion sends recent conversation text to this conversation's "
-            + "model in a separate request, not included in its cost counter. Cancelling cannot undo tokens already "
+            + "model in a separate request, counted in the conversation's cost shown here but not in the model's own "
+            + "counter. Cancelling cannot undo tokens already "
             + "billed. Suggestions never send themselves.",
           restart: "Restart the local service to use next-question suggestions. Reloading the window only refreshes "
             + "the interface.",
         });
+        const usageChoice = el("select");
+        for (const [value, label] of [["hover", "On hover"], ["always", "Always"], ["off", "Off"]]) {
+          const option = el("option", "", label);
+          option.value = value;
+          usageChoice.append(option);
+        }
+        usageChoice.value = data.values?.message_usage || "hover";
+        usageChoice.setAttribute("aria-label", "Usage under each message");
+        usageChoice.addEventListener("change", async () => {
+          if (await set("message_usage", usageChoice.value) === false) return;
+          if (view.overview) view.overview.message_usage = usageChoice.value;
+          window.freehandUsage?.decorate();
+        });
+        pane.append(card("Usage under each message", "The models, providers and cost of each reply, with the "
+          + "conversation's running total", usageChoice));
         const editors = el("select");
         for (const [value, name] of [["code", "VS Code"], ["cursor", "Cursor"], ["windsurf", "Windsurf"],
           ["zed", "Zed"]]) {

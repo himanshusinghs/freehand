@@ -791,11 +791,11 @@ def auto_titles() -> bool:
 def auto_title(d: Path) -> str | None:
     """Name a session after its first exchange, with one small call to its own model, and keep the name. Nothing is
     done when the person named it already, or when the call fails: the first line of their message stays the name.
-    The model of the session never sees this call, and its tokens are not in the session's cost."""
+    The model of the session never sees this call; its cost is counted beside the model's own (record_side_call)."""
     import tempfile
 
     from freehand import export
-    from freehand.runtime.agent import Agent
+    from freehand.runtime.agent import Agent, record_side_call
     if json.loads((d / "session.json").read_text(encoding="utf-8")).get("title"):
         return None
     entries = list(export.timeline(d))
@@ -817,7 +817,9 @@ def auto_title(d: Path) -> str | None:
             agent.start()
             text = f"The person wrote:\n{asked[:2000]}" + (f"\n\nThe reply began:\n{said[:1000]}" if said else "")
             agent.items = [agent.provider.user([{"type": "input_text", "text": text}])]
-            _, calls, reply = agent.provider.digest(agent.call_model(), False)
+            resp = agent.call_model()
+            record_side_call(d, resp, agent.cfg, "title", agent.meta.get("auth"))
+            _, calls, reply = agent.provider.digest(resp, False)
         except Exception:  # noqa: BLE001  -- a name is a nicety: any failure leaves the session as it was
             return None
     title = clean_title(reply)
@@ -850,8 +852,10 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
            f"{cfg.get('model')} · started {s.get('created')}", ""]
     fence = "````"
     open_console = False
-    from freehand import export
+    from freehand import export, usage
     known = export._known_calls(d)
+    per_message, per_model = usage.export_lines(d)
+    asked: Any = None
     try:
         lines = (d / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
@@ -865,6 +869,10 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
         if open_console and kind in ("user", "assistant", "tool_call", "transcript_edit", "interrupt"):
             out += [fence, ""]
             open_console = False
+        if kind == "user" and not ev.get("context_only") and not ev.get("queued"):
+            if asked in per_message:
+                out += [f"*Usage: {per_message[asked]}*", ""]
+            asked = ev.get("ts")
         if kind == "user" and not ev.get("context_only"):
             text = export.user_text(str(ev.get("text", "")))
             out += ["## You" + (" (queued while the model worked)" if ev.get("queued") else ""), "", text, ""]
@@ -909,6 +917,10 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
             out += ["> ⏹ interrupted", ""]
     if open_console:
         out += [fence, ""]
+    if asked in per_message:
+        out += [f"*Usage: {per_message[asked]}*", ""]
+    if per_model:
+        out += ["By model: " + " · ".join(per_model), ""]
     m = meta
     if m:
         cached = 100 * m.get("cached_tokens", 0) / m["input_tokens"] if m.get("input_tokens") else 0

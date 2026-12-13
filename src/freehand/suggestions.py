@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from freehand import session
-from freehand.runtime.agent import Agent
+from freehand.runtime.agent import Agent, record_side_call
 from freehand.runtime.compaction import SummaryRequest
 
 TIMEOUT_S = 15
@@ -39,8 +39,8 @@ def context(entries: list[dict[str, Any]]) -> str:
 class Suggestions:
     """At most one attempt per completed turn, even across reloads. Cancellation also consumes that attempt."""
 
-    def __init__(self, path: Path, publish: Callable[[dict[str, Any]], None]) -> None:
-        self.path, self.publish = path, publish
+    def __init__(self, path: Path, publish: Callable[[dict[str, Any]], None], session_dir: Path | None = None) -> None:
+        self.path, self.publish, self.session_dir = path, publish, session_dir
         self.lock = threading.RLock()
         self.agent: Agent | None = None
         self.stop: threading.Event | None = None
@@ -123,6 +123,8 @@ class Suggestions:
                 # One attempt outside the agent loop: no tools, hooks, retries or writes to the main transcript.
                 agent._summary_request = request
                 response = agent._send_once(token, kind)
+                if self.session_dir:                  # billed even when cancelled meanwhile
+                    record_side_call(self.session_dir, response, agent.cfg, "suggestion", kind)
                 _, calls, result = agent.provider.digest(response, False)
                 if not calls and response.get("status") == "completed":
                     reply = clean(result)

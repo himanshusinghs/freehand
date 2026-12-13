@@ -421,10 +421,10 @@
     ["A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default."]:
       "回复后显示一条下一问建议。按 Tab、→ 或点击采用，不会自动发送。默认关闭。",
     ["This may increase your costs. Each suggestion sends recent conversation text to this conversation's "
-      + "model in a separate request, not included in its cost counter. Cancelling cannot undo tokens already "
-      + "billed. Suggestions never send themselves."]:
+      + "model in a separate request, counted in the conversation's cost shown here but not in the model's own "
+      + "counter. Cancelling cannot undo tokens already billed. Suggestions never send themselves."]:
       "这可能会增加您的费用。每条建议会通过独立请求，将近期对话文字发给当前会话所用的模型，"
-      + "不计入会话内的费用统计。取消无法撤销已计费的 tokens。建议绝不会自动发送。",
+      + "计入此处显示的会话费用，但不计入模型自己的费用统计。取消无法撤销已计费的 tokens。建议绝不会自动发送。",
     ["Restart the local service to use next-question suggestions. Reloading the window only refreshes "
       + "the interface."]: "重启本地服务后即可使用下一问建议，仅重新加载窗口不会更新后端服务。",
     ["Restart the local service to use next-question suggestions. Reloading the window only refreshes "
@@ -466,6 +466,9 @@
       "密钥保存在 Freehand 目录的 auth.json 中，仅你的账户可读，保存后不会再显示。",
     "As text, as a title you can open, or not at all":
       "显示为文字、可展开的标题，或不显示",
+    "Usage under each message": "每条消息下的用量", "On hover": "悬停时", "Always": "始终",
+    ["The models, providers and cost of each reply, with the conversation's running total"]:
+      "每条回复所用的模型、服务商和费用，以及会话累计费用",
     "Open files in": "打开文件方式", "The editor that Open in editor uses": "“在编辑器中打开”使用的编辑器",
     "When a reply is ready": "回复完成时",
     "A notification, while you are in another window or conversation": "当你在其他窗口或会话中时发送通知",

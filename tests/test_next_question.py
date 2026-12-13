@@ -32,7 +32,7 @@ def test_one_tool_free_request_uses_public_text_and_never_executes_tools(tmp_pat
     srv = {"openai-responses": FakeResponses, "openai-chat": FakeChat, "anthropic": FakeAnthropic}[provider](script)
     monkeypatch.setattr(Agent, "credentials", lambda self, force_refresh=False: ("test-key", "api_key"))
     published = []
-    manager = suggestions.Suggestions(tmp_path / "suggestion.json", published.append)
+    manager = suggestions.Suggestions(tmp_path / "suggestion.json", published.append, tmp_path / "session")
     cfg = {"provider": provider, "api_base": srv.url, "model": "claude-opus-5-5" if provider == "anthropic" else "fake",
            "progress_updates": True, "request_extra": {"tools": [{"name": "unwanted"}], "model": "wrong"}}
     entries = [{"type": "user", "text": "Fix this failure", "pictures": ["private image"]},
@@ -56,6 +56,10 @@ def test_one_tool_free_request_uses_public_text_and_never_executes_tools(tmp_pat
         assert "private" not in wire and "## Progress updates" not in wire
         assert not (tmp_path / "MUST_NOT_EXIST").exists()
         assert cfg["progress_updates"] is True and cfg["request_extra"]["model"] == "wrong"
+        # counted in the session beside the model's own counter, once
+        calls = [json.loads(x) for x in (tmp_path / "session" / "log" / "side_calls.jsonl").read_text().splitlines()]
+        assert [(c["kind"], c["purpose"], c["auth"]) for c in calls] == [("model_call", "suggestion", "api_key")]
+        assert json.loads((tmp_path / "session" / ".state" / "side_usage.json").read_text())["calls"] == 1
     finally:
         manager.cancel()
         srv.close()

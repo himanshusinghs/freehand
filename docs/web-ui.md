@@ -61,6 +61,11 @@ add model tools, change messages, or introduce automatic agent workflows.
 - Preview has a browser's bar: reload, the address (a local one only), panel or phone width, and open in your
   browser. The page fills the panel; until one is opened, the panel says how to start a dev server.
 - A right-click on a session or project in the sidebar opens the same menu as its ⋯ button.
+- Under each reply, a line names the models and providers that answered it, what it cost and the conversation's
+  running total; clicking it lists each model call. **Settings → General → Usage under each message** shows it on
+  hover (the default), always, or not at all. Hovering or focusing a conversation in the sidebar opens a card with
+  its total, each model's share, its dates and active time. Calls without a known price are estimated from a
+  similar model's rates and marked "est."; what older conversations did not record shows as N/A.
 - Settings is one window with a sidebar of pages: General, Appearance, Shortcuts, Models, Context; Tools (MCP
   servers, Skills); Data (Usage, Workspaces, Trash); and Freehand (Advanced, About, with the service's health). Each
   page has a title and a line on what it is for; its settings are rows grouped into cards, a name on the left and

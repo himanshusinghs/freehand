@@ -289,9 +289,20 @@ def export_html(d: Path) -> str:
         p = Path(path)
         return str(p.relative_to(cwd)) if p.is_absolute() and p.is_relative_to(cwd) else path
 
+    from freehand import usage
+    per_message, per_model = usage.export_lines(d)
     out: list[str] = []
+    asked: Any = None
+
+    def spent() -> None:
+        if asked in per_message:
+            out.append(f'<div class="note usage">{html.escape(per_message[asked])}</div>')
+
     for e in timeline(d):
         k = e["kind"]
+        if k == "user" and not e.get("queued"):
+            spent()
+            asked = e.get("ts")
         if k == "user":
             pics = "".join(_img(p) for p in [next(images, None) for _ in range(e["images"])] if p)
             label = "You" + (" · sent while the model worked" if e.get("queued") else "")
@@ -351,6 +362,9 @@ def export_html(d: Path) -> str:
             out.append('<div class="note">Interrupted</div>')
         elif k == "refusal":
             out.append('<div class="note">The model declined to continue</div>')
+    spent()
+    if per_model:
+        out.append('<div class="note usage">By model: ' + html.escape(" · ".join(per_model)) + "</div>")
     stats = []
     if meta:
         inp = int(meta.get("input_tokens") or 0)

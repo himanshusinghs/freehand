@@ -177,6 +177,92 @@ def cached_pricing(model: str) -> dict[str, Any] | None:
     return None
 
 
+# What an unpriced call would roughly cost, by the class its name suggests. Shown only in the interface and marked as
+# an estimate; never added to cost_usd, the status line or max_cost_usd. Each class borrows a current model's rates.
+ESTIMATE_CLASSES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "small": ("claude-haiku-4-5", ("haiku", "flash", "mini", "nano", "lite", "luna", "small", "tiny")),
+    "large": ("claude-opus-5", ("opus", "fable", "astra", "pro", "max", "ultra", "large")),
+    "medium": ("claude-sonnet-5", ()),
+}
+
+
+def estimate_class(model: Any) -> str:
+    """small, medium or large, from whole words of the model's name: gemini is not "mini"."""
+    words = set(re.split(r"[^a-z0-9]+", base_model(model).lower()))
+    for name, (_, hints) in ESTIMATE_CLASSES.items():
+        if words.intersection(hints):
+            return name
+    return "medium"
+
+
+def price_call(pr: dict[str, Any], inp: int, cached: int, written: int, out: int) -> float:
+    rate = pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
+    plain = max(inp - cached - written, 0)          # input tokens neither read from nor written to the cache
+    return (plain * float(rate.get("input", 0)) + cached * float(rate.get("cached_input", 0))
+            + written * float(rate.get("cache_write", rate.get("input", 0))) + out * float(rate.get("output", 0)))
+
+
+def usage_of(resp: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+    """One call's tokens and cost. cost_basis: priced (a price table), reported (by the service) or estimated
+    (estimated_usd from estimate_class; cost_usd stays None)."""
+    u = resp.get("usage") or {}
+    inp = int(u.get("input_tokens") or 0)
+    cached = int(((u.get("input_tokens_details") or {}).get("cached_tokens")) or 0)
+    written = int(((u.get("input_tokens_details") or {}).get("cache_write_tokens")) or 0)
+    out = int(u.get("output_tokens") or 0)
+    reasoning = int(((u.get("output_tokens_details") or {}).get("reasoning_tokens")) or 0)
+    priced = str(cfg.get("model"))
+    pr = cfg.get("pricing_per_token") or PRICING.get(base_model(priced)) or cached_pricing(priced)
+    reported = u.get("cost_usd")
+    rec: dict[str, Any] = {"input_tokens": inp, "cached_tokens": cached, "cache_write_tokens": written,
+                           "output_tokens": out, "reasoning_tokens": reasoning}
+    if pr:
+        rec.update(cost_usd=price_call(pr, inp, cached, written, out), cost_basis="priced")
+    elif isinstance(reported, (int, float)):
+        rec.update(cost_usd=float(reported), cost_basis="reported")
+    else:
+        cls = estimate_class(priced)
+        est = price_call(PRICING[ESTIMATE_CLASSES[cls][0]], inp, cached, written, out)
+        rec.update(cost_usd=None, cost_basis="estimated", estimate_class=cls, estimated_usd=round(est, 6))
+    return rec
+
+
+def call_source(cfg: dict[str, Any], auth: Any) -> dict[str, Any]:
+    """Where a call went, without addresses or credentials: the API format, the sign-in kind, the connection's id."""
+    return {"provider": str(cfg.get("provider") or _providers.RESPONSES), "auth": auth,
+            "connection": cfg.get("connection_id")}
+
+
+_side_lock = threading.Lock()
+
+
+def record_side_call(session_dir: Path, resp: dict[str, Any], cfg: dict[str, Any], purpose: str,
+                     auth: Any = None) -> None:
+    """A call made beside the conversation (a title, a next-question suggestion) by a throwaway agent: kept in
+    log/side_calls.jsonl and its total in .state/side_usage.json, so the interface counts it while the model's own
+    counter and max_cost_usd (meta.json, owned by the running agent) stay as they were. Not in journal.jsonl: that
+    has one writer, and its growth means another process is at work in the session (control.Controller.watch)."""
+    rec = usage_of(resp, cfg)
+    if rec["cost_usd"] is not None:
+        rec["cost_usd"] = round(rec["cost_usd"], 6)
+    source = call_source(cfg, auth)
+    model = str(cfg.get("model"))
+    state = session_dir / ".state"
+    with _side_lock:
+        turn = int((read_json(state / "meta.json", None) or {}).get("turn") or 0)
+        line = {"ts": round(now(), 3), "turn": turn, "kind": "model_call", "model": resp.get("model"),
+                "request_model": model, "purpose": purpose, **source, **rec,
+                "latency_s": round(float(resp.get("_latency_s") or 0), 1)}
+        (session_dir / "log").mkdir(parents=True, exist_ok=True)
+        with open(session_dir / "log" / "side_calls.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(line, ensure_ascii=False) + "\n")
+        state.mkdir(parents=True, exist_ok=True)
+        side = read_json(state / "side_usage.json", None) or {}
+        side["calls"] = int(side.get("calls") or 0) + 1
+        side["cost_usd"] = round(float(side.get("cost_usd") or 0) + (rec["cost_usd"] or 0), 6)
+        write_json(state / "side_usage.json", side)
+
+
 def base_model(model: Any) -> str:
     """The model's own name without a gateway or provider prefix, for the built-in tables: gw-gpt-6-astra ->
     gpt-6-astra, deepseek/deepseek-reasoner -> deepseek-reasoner, my-gateway-claude-opus-5-5 -> claude-opus-5-5."""
@@ -1357,29 +1443,16 @@ class Agent:
             self.trace.response(self._req, ok, **fields)
 
     def account(self, resp: dict[str, Any]) -> None:
-        u = resp.get("usage") or {}
-        inp = int(u.get("input_tokens") or 0)
-        cached = int(((u.get("input_tokens_details") or {}).get("cached_tokens")) or 0)
-        written = int(((u.get("input_tokens_details") or {}).get("cache_write_tokens")) or 0)
-        out = int(u.get("output_tokens") or 0)
-        reasoning = int(((u.get("output_tokens_details") or {}).get("reasoning_tokens")) or 0)
+        rec = usage_of(resp, self.cfg)
+        inp, cached, written = rec["input_tokens"], rec["cached_tokens"], rec["cache_write_tokens"]
+        out, reasoning = rec["output_tokens"], rec["reasoning_tokens"]
         priced = str(self.cfg.get("model"))
-        pr = self.cfg.get("pricing_per_token") or PRICING.get(base_model(priced)) or cached_pricing(priced)
         m = self.meta
-        reported_cost = u.get("cost_usd")
-        if pr:
-            rate = pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
-            plain = max(inp - cached - written, 0)          # input tokens neither read from nor written to the cache
-            cost = (plain * float(rate.get("input", 0)) + cached * float(rate.get("cached_input", 0))
-                    + written * float(rate.get("cache_write", rate.get("input", 0))) + out * float(rate.get("output", 0)))
-            has_cost = True
-        elif isinstance(reported_cost, (int, float)):
-            cost = float(reported_cost)
-            has_cost = True
-        else:
-            cost = 0.0
-            has_cost = False
+        has_cost = rec["cost_usd"] is not None
+        cost = rec["cost_usd"] if has_cost else 0.0
+        if not has_cost:
             m["cost_known"] = False
+        source = call_source(self.cfg, m.get("auth"))
         m["model_calls"] += 1
         m["input_tokens"] += inp
         m["cached_tokens"] += cached
@@ -1395,6 +1468,7 @@ class Agent:
                      status=resp.get("status"), input_tokens=inp, cached_tokens=cached,
                      cache_write_tokens=written,
                      output_tokens=out, reasoning_tokens=reasoning, cost_usd=round(cost, 6) if has_cost else None,
+                     **source, **{k: rec[k] for k in ("cost_basis", "estimate_class", "estimated_usd") if k in rec},
                      latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"))
 
     def compaction_event(self, kind: str, **fields: Any) -> None:

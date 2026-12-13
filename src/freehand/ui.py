@@ -41,7 +41,7 @@ from rich.table import Table
 from rich.text import Text
 
 from freehand import (__version__, brand, cli, connections, export, hooks, inputs, meter, session, style, tui,
-                      usercommands)
+                      usage, usercommands)
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
@@ -69,7 +69,7 @@ COMMAND_GROUPS = [
     ("Model", {
         "/model": "switch the model",
         "/effort": "reasoning effort, among those the model takes",
-        "/usage": "this session's tokens and cost (and your ChatGPT plan's page)",
+        "/usage": "this session's tokens and cost, per message (/usage N: message N's model calls)",
     }),
     ("Setup", {
         "/login": "sign in with ChatGPT, or save an OpenAI or Anthropic API key",
@@ -2059,6 +2059,10 @@ class Interactive:
             self.renderer.close_turn(Text(f"{status}: {summary}", style="err"))
         else:
             self.renderer.close_turn(Text.assemble(("✓ ", "ok"), (f"Worked for {tui.duration(elapsed)}", "dim")))
+            if usage.mode() == "always":                 # in a terminal nothing hovers: "hover" is /usage
+                done = usage.messages(self.dir)
+                if done and done[-1]["calls"]:
+                    self.say(usage.line(done[-1]), "dim")
             if not getattr(self, "titling", False) and session.auto_titles():
                 self.titling = True                       # one try per session opened: a failed one is not repeated
                 threading.Thread(target=session.auto_title, args=(self.dir,), name="freehand-title", daemon=True).start()
@@ -2578,6 +2582,7 @@ class Interactive:
                      f"out {m['output_tokens']:,}{cost}")
             if m.get("auth") == "chatgpt":           # the plan's limits are ChatGPT's to show
                 self.say(f"Your ChatGPT plan's usage: {auth.USAGE_URL}", "dim")
+            self.usage_table(arg)
         elif cmd == "/login":
             self.login()
         elif cmd == "/logout":
@@ -2589,6 +2594,28 @@ class Interactive:
         elif cmd == "/copy":
             self.copy(arg)
         return None
+
+    def usage_table(self, arg: str) -> None:
+        """Each message's models, providers and cost with the running total; /usage N: message N's calls."""
+        msgs = usage.messages(self.dir)
+        if not msgs:
+            return
+        if arg:
+            pick = next((m for m in msgs if arg.isdigit() and m["index"] + 1 == int(arg)), None)
+            if pick is None:
+                self.say(f"No message {arg}: there are {len(msgs)}.", "warn")
+                return
+            head, *rows = usage.call_rows(pick)
+            grid = Table(*head, box=None, pad_edge=False, header_style="dim")
+            for r in rows:
+                grid.add_row(*r)
+            self.c.print(grid)
+            return
+        grid = Table("#", "Message usage", box=None, pad_edge=False, header_style="dim")
+        for m in msgs:
+            grid.add_row(str(m["index"] + 1), usage.line(m))
+        self.c.print(grid)
+        self.say("/usage N lists message N's model calls.", "dim")
 
     def permissions(self) -> dict[str, Any]:
         """The boundary this session runs in, for a session that takes its place (/new, a new sign-in)."""

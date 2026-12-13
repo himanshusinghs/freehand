@@ -115,6 +115,28 @@ def test_usage_tells_this_sessions_use_and_names_the_chatgpt_page_only_with_that
         srv.close()
 
 
+def test_usage_lists_each_message_and_always_prints_the_line_after_a_reply(tmp_path):
+    srv = FakeResponses([[say("Hi.")], [say("Again.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.save_setting("model", "gpt-6-sol")
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        drv.turn("hello")
+        assert "gpt-6-sol · OpenAI Responses" not in drv.out       # "hover" (the default): not after each reply
+        session.save_setting("message_usage", "always")
+        drv.turn("more")
+        wait_until(lambda: "gpt-6-sol · OpenAI Responses · <$0.01 · total <$0.01" in drv.out, what="the line")
+        drv.send("/usage\r")
+        wait_until(lambda: "Message usage" in drv.out and "/usage N lists" in drv.out, what="the table")
+        drv.send("/usage 2\r")
+        wait_until(lambda: "Cached" in drv.out and "reply" in drv.out, what="message 2's calls")
+        drv.send("/usage 9\r")
+        wait_until(lambda: "No message 9: there are 2." in drv.out, what="the warning")
+        drv.quit()
+    finally:
+        srv.close()
+
+
 def test_esc_esc_clears_the_input_and_up_brings_it_back(tmp_path):
     srv = FakeResponses([])
     try:

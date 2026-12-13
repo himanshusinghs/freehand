@@ -94,5 +94,9 @@ def test_automatic_title_call_does_not_inherit_progress_instructions(client, tmp
         assert session.auto_title(c.dir) == "A useful title"
         assert progress.PROMPT in srv.requests[0]["instructions"]
         assert srv.requests[1]["instructions"] == session.TITLE_PROMPT
+        title = [x for x in map(json.loads, (c.dir / "log" / "side_calls.jsonl").read_text().splitlines())
+                 if x["kind"] == "model_call" and x.get("purpose") == "title"]
+        assert len(title) == 1 and title[0]["cost_usd"] is not None
+        assert c.agent.meta["model_calls"] == 1             # the model's own counter leaves the title out
     finally:
         srv.close()

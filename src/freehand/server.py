@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from freehand import __version__, connections, export, mcp, modelicons, session, ui, usercommands, workbench
+from freehand import __version__, connections, export, mcp, modelicons, session, ui, usage, usercommands, workbench
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, providers
@@ -74,7 +74,7 @@ PAGE_COMMANDS = ("new", "model", "effort", "diff", "undo", "rewind", "context", 
                  "skills", "login", "settings", "help", "pin", "archive")
 SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None, "system", "light", "dark"),
             "notify": (None, "bell", "system", "off"), "progress_updates": (None, False, True),
-            "next_question": (None, False, True)}
+            "next_question": (None, False, True), "message_usage": (None, "hover", "always", "off")}
 KEYS = {name: (f"{spec['label']} API key", spec["provider"], spec["api_key_env"])
         for name, spec in session.SERVICES.items() if spec.get("api_key_env")}
 
@@ -467,6 +467,7 @@ class Hub:
                 # not set, the page shows thoughts as text (the terminal, short of room, shows their titles); the
                 # work of a turn is folded into one line either way
                 "show_thinking": settings.get("show_thinking") or "full",
+                "message_usage": settings.get("message_usage") or "hover",
                 "ready": self.ready(settings), "git": bool(cwd and session.git_root(cwd) is not None)}
 
     def ready(self, settings: dict[str, Any]) -> bool:
@@ -963,6 +964,12 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"state": c.state(), "history": history(c.dir),
                        "asset_ticket": hub.issue_ticket(f"/api/sessions/{parts[2]}/"),
                        "asset_ticket_expires_in": TICKET_TTL_S})
+        elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "usage":
+            d = session.sessions_dir() / parts[2]          # read only: hovering a row starts no controller
+            if not re.fullmatch(r"[A-Za-z0-9_.-]+", parts[2]) or parts[2] in (".", "..") \
+                    or not (d / "session.json").is_file():
+                raise ApiError(404, "No such session.")
+            self.json({"messages": [] if query.get("summary") else usage.messages(d), "summary": usage.summary(d)})
         elif len(parts) == 5 and parts[:2] == ["api", "sessions"] and parts[3] in ("images", "queued-images"):
             if not PICTURE.fullmatch(parts[4]):
                 raise ApiError(404, "No such image.")

@@ -236,8 +236,9 @@ agent runs.
 After a successful reply, an open conversation with an empty composer may request one short suggestion from its
 own model, using only bounded, recent user/assistant text. This is a separate inference request, not free UI
 completion: it cannot be assumed to reuse the main conversation's prompt cache. It uses the same service and
-sign-in as the conversation, and may incur extra charges or subscription usage. Its usage is **not included** in
-the conversation's token/cost counter. Cancelling cannot refund tokens already processed by the service.
+sign-in as the conversation, and may incur extra charges or subscription usage. Its cost is counted in the
+conversation's cost shown in the interface (under the reply and on its sidebar card), but not in the model's own
+counter or `max_cost_usd`. Cancelling cannot refund tokens already processed by the service.
 
 A suggestion appears in grey, not in the draft or transcript. Only **Tab** or **Right** accepts it into the
 editor; clicking only focuses the editor. **Enter does not accept or send a grey suggestion**. Type, attach a file,
@@ -371,10 +372,11 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `mouse` | `true`, `false` | `true` | `false` leaves selection and scrolling to the terminal; written by `/mouse` |
 | `show_thinking` | `titles`, `full`, `off` | `titles` | terminal only (`/thinking`); ignored by web/desktop |
 | `web_theme` | `dark`, `light`, `system` | `dark` | the colours of `freehand web` and the desktop app |
+| `message_usage` | `hover`, `always`, `off` | `hover` | the models, providers and cost of each reply with the running total: under the reply in `freehand web` (on hover, always or not at all); after each reply in the terminal with `always`. `/usage` and the sidebar card show it regardless |
 | `web_projects` | lists `added`, `hidden` | none | folders added to, and taken off, the page's projects |
 | `context_bar` | `line`, `wide`, `block` | `wide` | the shape of the context bar in the footer |
 | `notify` | `bell`, `system`, `off` | `bell` | what happens when a turn longer than 30 seconds ends |
-| `session_titles` | `auto`, `off` | `auto` | `auto` names a session after its first exchange, with one small call to its model (low effort, not counted in its cost); `off` keeps the first line of your first message. A name you give is never replaced |
+| `session_titles` | `auto`, `off` | `auto` | `auto` names a session after its first exchange, with one small call to its model (low effort, counted in the cost the interface shows, not in the model's own counter); `off` keeps the first line of your first message. A name you give is never replaced |
 
 ## A session's own `config.json`
 

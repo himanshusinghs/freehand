@@ -235,7 +235,8 @@ class Controller:
         self.closed = False
         self.mcp_names: list[str] | None = None
         self.mcp_refresh: str | None = None
-        self.suggestions = Suggestions(self.dir / ".state" / "suggestion.json", self.publish_suggestion)
+        self.suggestions = Suggestions(self.dir / ".state" / "suggestion.json", self.publish_suggestion,
+                                       self.dir)
         try:
             marker = json.loads((self.dir / ".state" / "workbench.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
