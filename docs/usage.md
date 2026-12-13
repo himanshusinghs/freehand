@@ -160,9 +160,25 @@ freehand mcp add files -- npx -y @modelcontextprotocol/server-filesystem ~/notes
 freehand mcp add docs --url https://example.com/mcp --header 'Authorization=Bearer ${DOCS_TOKEN}'   # one over HTTP
 freehand mcp                      # list them; `freehand mcp remove NAME` removes one
 freehand mcp tools files          # a server's tools, one line each
+freehand mcp find files "read a file"   # at most five tools that best match a task; nothing is called
 freehand mcp tools files read_file   # one tool with its description and input schema
 freehand mcp call files read_file '{"path": "todo.md"}'
 ```
+
+`mcp find` ranks a server's tools against the words of a task (a tool's name counts three times its description;
+SQLite full-text search, or a keyword count where Python's SQLite lacks FTS5) and prints at most five lines, a name and
+the start of its description. An exact tool name returns just that tool; no match prints nothing and exits 0. It finds
+words, not synonyms: if the list misses, try the service's or the operation's own terms. To search a large catalog more
+than once, save it and search the file, which starts no server:
+
+```bash
+(umask 077; freehand mcp tools grafana --json > "$FREEHAND_SESSION/log/outputs/grafana-tools.json")
+freehand mcp find grafana "run prometheus query" --catalog "$FREEHAND_SESSION/log/outputs/grafana-tools.json"
+jq '.[] | select(.name == "query_prometheus")' "$FREEHAND_SESSION/log/outputs/grafana-tools.json"   # its schema
+```
+
+Nothing is cached by itself: save the file only after a successful `--json`, keep it to the current chat, server and
+account, and fetch it again when one of those changes or a tool is missing.
 
 Servers are kept under `mcp_servers` in `~/.freehand/config.json`. `${NAME}` in `--env` and `--header` values is
 read from the environment at each call, so a token does not have to be in the file.

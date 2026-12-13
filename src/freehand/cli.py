@@ -833,7 +833,9 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     raw = settings.get("mcp_servers") if isinstance(settings.get("mcp_servers"), dict) else {}
     known = mcp.servers(settings)
     action = args.action or "list"
-    if action in ("list", "tools", "call") and os.environ.get("FREEHAND_SESSION"):
+    if action == "find" and args.catalog is not None:
+        return _mcp_find(args, None)                 # offline: the saved catalog only, no server is started
+    if action in ("list", "tools", "call", "find") and os.environ.get("FREEHAND_SESSION"):
         from freehand import acp_mcp
         try:
             known = acp_mcp.servers(settings, Path(os.environ["FREEHAND_SESSION"]))
@@ -907,6 +909,8 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         left = ("; it is renewed by itself" if done["refreshable"] else "; sign in again when it stops working")
         print(f"Signed in to {args.server}{left}.\n`freehand mcp tools {args.server}` checks that it answers.")
         return 0
+    if action == "find":
+        return _mcp_find(args, spec)
     try:
         if action == "call":
             text = sys.stdin.read() if args.arguments == "-" else args.arguments
@@ -943,6 +947,40 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     except mcp.McpError as exc:
         print(f"{args.server}: {exc}", file=sys.stderr)
         return 1
+    return 0
+
+
+def _mcp_find(args: argparse.Namespace, spec: dict[str, Any] | None) -> int:
+    """`mcp find NAME QUERY`: a shortlist of a server's tools for a task. Nothing is called; the caller loads one
+    schema with `mcp tools NAME TOOL` and decides. With --catalog, a saved `mcp tools NAME --json` is searched."""
+    from freehand import mcp, mcp_find
+    if not args.query.strip():
+        print("The query is empty; say what the tool should do, e.g. \"run prometheus query\".", file=sys.stderr)
+        return 2
+    if spec is None:
+        try:
+            tools = mcp_find.parse_catalog(Path(args.catalog).expanduser().read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError) as exc:
+            reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else type(exc).__name__
+            print(f"Could not read the catalog {args.catalog}: {reason}.", file=sys.stderr)
+            return 1
+        except mcp_find.CatalogError as exc:
+            print(f"The catalog {args.catalog} is not usable: {exc}.", file=sys.stderr)
+            return 1
+    else:
+        try:
+            with mcp.open_client(args.server, spec, timeout=args.timeout) as client:
+                tools = client.tools()
+        except mcp.McpError as exc:
+            print(f"{args.server}: {exc}", file=sys.stderr)
+            return 1
+    try:
+        found = mcp_find.rank(tools, args.query)
+    except mcp_find.QueryError as exc:
+        print(f"Not a usable query: {exc}.", file=sys.stderr)
+        return 2
+    for tool in found:
+        print(mcp_find.line(tool))
     return 0
 
 
@@ -1323,12 +1361,18 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("server", metavar="NAME")
     t.add_argument("tool", nargs="?")
     t.add_argument("--json", action="store_true", help="every tool with its schema, as JSON")
+    f = m.add_parser("find", help="the tools that best match a task, at most five: `find NAME 'run a query'`; "
+                     "nothing is called")
+    f.add_argument("server", metavar="NAME")
+    f.add_argument("query", help="what the tool should do, as one quoted string")
+    f.add_argument("--catalog", metavar="PATH",
+                   help="search this saved `mcp tools NAME --json` instead of asking the server")
     c = m.add_parser("call",
                      help="call a tool: `call NAME TOOL '{\"key\": \"value\"}'` (`-` reads the JSON from stdin)")
     c.add_argument("server", metavar="NAME")
     c.add_argument("tool")
     c.add_argument("arguments", nargs="?", default="{}")
-    for x in (t, c):
+    for x in (t, c, f):
         x.add_argument("--timeout", type=float, default=120.0, help="seconds to wait for the server (default 120)")
     sub.add_parser("acp", help="ACP v1 agent over stdio for editors and other clients").set_defaults(func=cmd_acp)
     p = sub.add_parser("web", help="the interface in a browser window, served to this machine only")
